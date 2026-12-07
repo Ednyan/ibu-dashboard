@@ -158,6 +158,153 @@ content %}
     <section
       class="rounded-2xl border border-white/10 bg-neutral-800 p-5 shadow-sm"
     >
+      <h2 class="text-base font-semibold text-white">CSV Export</h2>
+      <p class="mt-1 text-sm text-white/70">
+        Download scraped point snapshots as a ZIP archive. Drag the slider or
+        type dates — leave both dates empty to include all available files. The
+        date range applies to both downloads.
+      </p>
+
+      {% if csv_export.count > 0 or csv_export.teams_count > 0 %}
+      <p class="mt-2 text-xs text-white/50">
+        {{ csv_export.count }} member file{{ "" if csv_export.count == 1 else "s" }}
+        available
+        {%- if csv_export.min_date %} &middot; {{ csv_export.min_date }} to
+        {{ csv_export.max_date }}{% endif %}
+        {%- if csv_export.teams_count %} &middot; {{ csv_export.teams_count }}
+        team file{{ "" if csv_export.teams_count == 1 else "s" }} &middot;
+        {{ csv_export.teams_min_date }} to {{ csv_export.teams_max_date }}{%
+        endif %}
+      </p>
+
+      {% if csv_export.dates %}
+      <div class="mt-4">
+        <div class="relative h-8" id="csvRange">
+          <div
+            class="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/10"
+          ></div>
+          <div
+            class="pointer-events-none absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-indigo-400/60"
+            id="csvRangeFill"
+            style="left: 0%; width: 100%"
+          ></div>
+          <input
+            type="range"
+            id="csvRangeStart"
+            class="absolute left-0 top-1/2 h-4 w-full -translate-y-1/2 m-0 appearance-none [-webkit-appearance:none] bg-transparent pointer-events-none outline-none [&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-runnable-track]:border-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:box-border [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:mt-0 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-400 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-neutral-800 [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_rgb(255_255_255/0.15)] [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent [&::-moz-range-track]:border-none [&::-moz-range-progress]:bg-transparent [&::-moz-range-thumb]:box-border [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-indigo-400 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-neutral-800 [&::-moz-range-thumb]:shadow-[0_0_0_1px_rgb(255_255_255/0.15)] [&::-moz-range-thumb]:cursor-pointer [&:focus-visible::-webkit-slider-thumb]:shadow-[0_0_0_3px_rgb(129_140_248/0.4)] [&:focus-visible::-moz-range-thumb]:shadow-[0_0_0_3px_rgb(129_140_248/0.4)]"
+            min="0"
+            max="{{ csv_export.dates|length - 1 }}"
+            value="0"
+            step="1"
+            aria-label="Date range start"
+          />
+          <input
+            type="range"
+            id="csvRangeEnd"
+            class="absolute left-0 top-1/2 h-4 w-full -translate-y-1/2 m-0 appearance-none [-webkit-appearance:none] bg-transparent pointer-events-none outline-none [&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-runnable-track]:border-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:box-border [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:mt-0 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-400 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-neutral-800 [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_rgb(255_255_255/0.15)] [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent [&::-moz-range-track]:border-none [&::-moz-range-progress]:bg-transparent [&::-moz-range-thumb]:box-border [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-indigo-400 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-neutral-800 [&::-moz-range-thumb]:shadow-[0_0_0_1px_rgb(255_255_255/0.15)] [&::-moz-range-thumb]:cursor-pointer [&:focus-visible::-webkit-slider-thumb]:shadow-[0_0_0_3px_rgb(129_140_248/0.4)] [&:focus-visible::-moz-range-thumb]:shadow-[0_0_0_3px_rgb(129_140_248/0.4)]"
+            min="0"
+            max="{{ csv_export.dates|length - 1 }}"
+            value="{{ csv_export.dates|length - 1 }}"
+            step="1"
+            aria-label="Date range end"
+          />
+        </div>
+        <p class="mt-1 text-xs text-white/50" id="csvRangeLabel"></p>
+      </div>
+      {% endif %} {% else %}
+      <p class="mt-2 text-xs text-red-300">No CSV files found.</p>
+      {% endif %}
+
+      <form
+        method="get"
+        action="{{ url_for('download_csv_files') }}"
+        id="csvExportForm"
+        data-min="{{ csv_export.min_date or '' }}"
+        data-max="{{ csv_export.max_date or '' }}"
+        class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+      >
+        <input type="hidden" name="source" id="csvExportSource" value="members" />
+        <div class="flex-1">
+          <label for="csvExportStart" class="text-xs text-white/50">From</label>
+          <input
+            id="csvExportStart"
+            name="start_date"
+            type="date"
+            class="mt-1 w-full rounded-xl border border-white/10 bg-neutral-800 py-2.5 px-3 text-sm text-white outline-none focus:border-white/20 focus:bg-white/10"
+            {%
+            if
+            csv_export.min_date
+            %}min="{{ csv_export.min_date }}"
+            {%
+            endif
+            %}
+            {%
+            if
+            csv_export.max_date
+            %}max="{{ csv_export.max_date }}"
+            {%
+            endif
+            %}
+          />
+        </div>
+
+        <div class="flex-1">
+          <label for="csvExportEnd" class="text-xs text-white/50">To</label>
+          <input
+            id="csvExportEnd"
+            name="end_date"
+            type="date"
+            class="mt-1 w-full rounded-xl border border-white/10 bg-neutral-800 py-2.5 px-3 text-sm text-white outline-none focus:border-white/20 focus:bg-white/10"
+            {%
+            if
+            csv_export.min_date
+            %}min="{{ csv_export.min_date }}"
+            {%
+            endif
+            %}
+            {%
+            if
+            csv_export.max_date
+            %}max="{{ csv_export.max_date }}"
+            {%
+            endif
+            %}
+          />
+        </div>
+
+        <button
+          type="submit"
+          data-source="members"
+          class="inline-flex items-center justify-center rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-300/60 disabled:opacity-50"
+          {%
+          if
+          csv_export.count|int <= 0
+          %}disabled{%
+          endif
+          %}
+        >
+          Download Member ZIP
+        </button>
+
+        <button
+          type="submit"
+          data-source="teams"
+          class="inline-flex items-center justify-center rounded-xl bg-rose-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-300/60 disabled:opacity-50"
+          {%
+          if
+          csv_export.teams_count|int <= 0
+          %}disabled{%
+          endif
+          %}
+        >
+          Download Team ZIP
+        </button>
+      </form>
+    </section>
+
+    <section
+      class="rounded-2xl border border-white/10 bg-neutral-800 p-5 shadow-sm"
+    >
       <h2 class="text-base font-semibold text-white">Admin Recipients</h2>
       <p class="mt-1 text-sm text-white/70">
         Add/remove emails and toggle what they receive.
@@ -370,6 +517,11 @@ content %}
 </div>
 
 <script>
+  // NOTE: embedded as one string + split() on purpose — the HTML minifier
+  // (minify_html) collapses large inline array literals into a single
+  // dot-joined string, which would break the slider.
+  const csvExportDates = "{{ csv_export.dates|join(',') }}".split(",").filter(Boolean);
+
   (function () {
     const input = document.getElementById("ovFilter");
     const grid = document.getElementById("ovGrid");
@@ -382,6 +534,129 @@ content %}
         row.classList.toggle("hidden", q && !name.includes(q));
       });
     });
+  })();
+
+  (function () {
+    const form = document.getElementById("csvExportForm");
+    if (!form) return;
+
+    const start = document.getElementById("csvExportStart");
+    const end = document.getElementById("csvExportEnd");
+    const sourceInput = document.getElementById("csvExportSource");
+    const min = form.getAttribute("data-min");
+    const max = form.getAttribute("data-max");
+
+    // Each download button records which dataset to fetch.
+    form.querySelectorAll("button[data-source]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (sourceInput) sourceInput.value = btn.getAttribute("data-source");
+      });
+    });
+
+    form.addEventListener("submit", () => {
+      // Both empty means "all available" — let the server handle it.
+      if (!start.value && !end.value) return;
+
+      // Fill in a missing bound from the available date range.
+      if (start.value && !end.value) end.value = max || start.value;
+      if (end.value && !start.value) start.value = min || end.value;
+
+      // Keep the range valid.
+      if (start.value && end.value && start.value > end.value) {
+        [start.value, end.value] = [end.value, start.value];
+      }
+    });
+  })();
+
+  (function () {
+    const range = document.getElementById("csvRange");
+    const startInput = document.getElementById("csvExportStart");
+    const endInput = document.getElementById("csvExportEnd");
+    if (!range || !startInput || !endInput) return;
+
+    const sSlider = document.getElementById("csvRangeStart");
+    const eSlider = document.getElementById("csvRangeEnd");
+    const fill = document.getElementById("csvRangeFill");
+    const label = document.getElementById("csvRangeLabel");
+    const dates = csvExportDates || [];
+    const n = dates.length;
+    if (!n) return;
+
+    const pct = (v) => (n > 1 ? (v / (n - 1)) * 100 : 0);
+
+    function nearestIndex(dateStr) {
+      const t = Date.parse(dateStr);
+      if (Number.isNaN(t)) return null;
+      let best = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < n; i++) {
+        const d = Math.abs(Date.parse(dates[i]) - t);
+        if (d < bestDiff) {
+          bestDiff = d;
+          best = i;
+        }
+      }
+      return best;
+    }
+
+    function render() {
+      const s = +sSlider.value;
+      const e = +eSlider.value;
+      fill.style.left = pct(s) + "%";
+      fill.style.width = Math.max(pct(e) - pct(s), 0) + "%";
+      const count = e - s + 1;
+      label.textContent =
+        count === n
+          ? "All " + n + " files · " + dates[0] + " → " + dates[n - 1]
+          : count +
+            (count === 1 ? " file" : " files") +
+            " · " +
+            dates[s] +
+            " → " +
+            dates[e];
+    }
+
+    function syncInputs() {
+      startInput.value = dates[+sSlider.value];
+      endInput.value = dates[+eSlider.value];
+    }
+
+    sSlider.addEventListener("input", () => {
+      if (+sSlider.value > +eSlider.value) sSlider.value = eSlider.value;
+      syncInputs();
+      render();
+    });
+    eSlider.addEventListener("input", () => {
+      if (+eSlider.value < +sSlider.value) eSlider.value = sSlider.value;
+      syncInputs();
+      render();
+    });
+
+    // Typing a date moves the matching handle; an empty date means
+    // "unbounded" on that side, so the handle snaps to the nearest end.
+    function onDateChange(which) {
+      const value = which === "start" ? startInput.value : endInput.value;
+      if (!value) {
+        if (which === "start") sSlider.value = 0;
+        else eSlider.value = n - 1;
+      } else {
+        const idx = nearestIndex(value);
+        if (idx === null) return;
+        if (which === "start") sSlider.value = idx;
+        else eSlider.value = idx;
+      }
+      // Keep the handles in order by moving the untouched one.
+      if (+sSlider.value > +eSlider.value) {
+        if (which === "start") eSlider.value = sSlider.value;
+        else sSlider.value = eSlider.value;
+      }
+      render();
+    }
+
+    startInput.addEventListener("change", () => onDateChange("start"));
+    endInput.addEventListener("change", () => onDateChange("end"));
+
+    render();
   })();
 </script>
 {% endblock %}

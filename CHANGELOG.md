@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- Download button for CSV Files on the admin panel
+
+---
+
 ## [1.3.2]
 
 ### Added

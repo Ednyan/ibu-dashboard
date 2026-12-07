@@ -2555,7 +2555,35 @@ def notification_admin():
         status=status,
         recipients=recipients,
         members=members,
+        csv_export=_get_csv_export_info(),
     )
+
+
+def _get_csv_export_info():
+    """Summary of CSV snapshots available for export (count, date bounds, all dates)."""
+    csv_files = get_csv_files_from_folder()
+    team_files = get_team_points_files_from_folder()
+
+    def sorted_dates(files):
+        dates = set()
+        for file in files:
+            match = re.search(r"(\d{4}-\d{2}-\d{2})", os.path.basename(file))
+            if match:
+                dates.add(match.group(1))
+        return sorted(dates)
+
+    dates = sorted_dates(csv_files)
+    team_dates = sorted_dates(team_files)
+
+    return {
+        "count": len(csv_files),
+        "min_date": dates[0] if dates else None,
+        "max_date": dates[-1] if dates else None,
+        "dates": dates,
+        "teams_count": len(team_files),
+        "teams_min_date": team_dates[0] if team_dates else None,
+        "teams_max_date": team_dates[-1] if team_dates else None,
+    }
 
 
 def _load_members_with_overrides():
@@ -2884,18 +2912,35 @@ def get_file_count():
 
 @app.route("/download_csv_files")
 def download_csv_files():
-    """Download CSV files from the Scraped_Team_Info folder as a ZIP archive with optional date filtering"""
+    """Download scraped points snapshots as a ZIP archive with optional date filtering.
+
+    ?source=members (default) downloads member point snapshots from DATA_FOLDER.
+    ?source=teams downloads team ranking snapshots from TEAMS_POINTS_FOLDER.
+    """
     try:
+        # Resolve which dataset to export
+        source = (request.args.get("source") or "members").strip().lower()
+        if source == "teams":
+            folder = TEAMS_POINTS_FOLDER
+            pattern = "sheepit_teams_points_*.csv"
+            zip_prefix = "IBU_Teams_Data"
+        elif source == "members":
+            folder = DATA_FOLDER
+            pattern = "*.csv"
+            zip_prefix = "IBU_Team_Data"
+        else:
+            return jsonify({"error": "Unknown source. Use 'members' or 'teams'"}), 400
+
         # Get date range parameters
         start_date = request.args.get("start_date")
         end_date = request.args.get("end_date")
 
         # Check if the data folder exists
-        if not os.path.exists(DATA_FOLDER):
+        if not os.path.exists(folder):
             return jsonify({"error": "Data folder not found"}), 404
 
         # Get all CSV files in the data folder
-        csv_files = glob.glob(os.path.join(DATA_FOLDER, "*.csv"))
+        csv_files = glob.glob(os.path.join(folder, pattern))
 
         if not csv_files:
             return jsonify({"error": "No CSV files found in data folder"}), 404
@@ -2945,10 +2990,10 @@ def download_csv_files():
         if start_date and end_date:
             start_formatted = start_date.replace("-", "")
             end_formatted = end_date.replace("-", "")
-            zip_filename = f"IBU_Team_Data_{start_formatted}_to_{end_formatted}.zip"
+            zip_filename = f"{zip_prefix}_{start_formatted}_to_{end_formatted}.zip"
         else:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            zip_filename = f"IBU_Team_Data_{timestamp}.zip"
+            zip_filename = f"{zip_prefix}_{timestamp}.zip"
 
         return send_file(
             memory_file,
