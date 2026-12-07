@@ -2,9 +2,9 @@ Flask
 pandas
 requests
 beautifulsoup4
-python-dotenv==1.2.1
-discord.py==2.6.4
-httpx==0.28.1
+python-dotenv
+discord.py
+httpx
 maturin
 pyuwsgi
 minify-html
