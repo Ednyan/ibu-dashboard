@@ -1,13 +1,11 @@
 import csv
 import hashlib
 import os
-import re
 import time
 from datetime import datetime
 from pathlib import Path
 
 import requests
-from bs4 import BeautifulSoup
 import tomllib
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -67,9 +65,8 @@ def _load_scraper_config(config_path: str | None = None) -> tuple[dict, Path]:
             "sheepit": {
                 "username": "your_username_here",
                 "password": "your_password_here",
-                "login_url": "https://www.sheepit-renderfarm.com/user/authenticate",
+                "api_url": "https://api.sheepit-renderfarm.com",
                 "team_url": "https://www.sheepit-renderfarm.com/team/2109",
-                "teams_points_url": "https://www.sheepit-renderfarm.com/team",
             },
             "output": {
                 "team_info_folder": "Scraped_Team_Info",
@@ -108,14 +105,11 @@ def _load_scraper_config(config_path: str | None = None) -> tuple[dict, Path]:
             "password": sheepit_cfg.get(
                 "password", defaults["scraper"]["sheepit"]["password"]
             ),
-            "login_url": sheepit_cfg.get(
-                "login_url", defaults["scraper"]["sheepit"]["login_url"]
-            ),
+            "api_url": sheepit_cfg.get(
+                "api_url", defaults["scraper"]["sheepit"]["api_url"]
+            ).rstrip("/"),
             "team_url": sheepit_cfg.get(
                 "team_url", defaults["scraper"]["sheepit"]["team_url"]
-            ),
-            "teams_points_url": sheepit_cfg.get(
-                "teams_points_url", defaults["scraper"]["sheepit"]["teams_points_url"]
             ),
         },
         "output": {
@@ -164,9 +158,8 @@ CONFIG, CONFIG_PATH = _load_scraper_config()
 SCRAPED_TEAM_INFO_FOLDER = CONFIG["output"]["team_info_folder"]
 SCRAPED_TEAMS_POINTS_FOLDER = CONFIG["output"]["teams_points_folder"]
 
-LOGIN_URL = CONFIG["sheepit"]["login_url"]
 TEAM_URL = CONFIG["sheepit"]["team_url"]
-TEAMS_POINTS_URL = CONFIG["sheepit"]["teams_points_url"]
+API_URL = CONFIG["sheepit"]["api_url"]
 TEAM_PROBATION_URL = CONFIG["dashboard"]["team_probation_url"]
 
 USERNAME = CONFIG["sheepit"]["username"]
@@ -183,6 +176,63 @@ def name_to_color(name):
     return "#" + hash_object.hexdigest()[:6]
 
 
+def _api_session():
+    """Create an authenticated session using SheepIt's current API v9 flow."""
+    session = requests.Session()
+    api_root = f"{API_URL}/api/v9"
+    try:
+        print("Signing into SheepIt API")
+        csrf_response = session.get(
+            f"{api_root}/session", timeout=REQUEST_TIMEOUT_SECONDS
+        )
+        csrf_response.raise_for_status()
+        csrf_token = csrf_response.json().get("csrf_token")
+        if not csrf_token:
+            print("Error: SheepIt session response did not include a CSRF token.")
+            session.close()
+            return None
+
+        login_response = session.post(
+            f"{api_root}/session",
+            json={"login": USERNAME, "password": PASSWORD},
+            headers={"Accept": "application/json", "X-CSRF-Token": csrf_token},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+        if login_response.status_code not in (200, 201):
+            try:
+                detail = login_response.json().get("error", {}).get("message")
+            except (ValueError, AttributeError):
+                detail = None
+            print(
+                "Error: SheepIt API sign-in failed "
+                f"(status {login_response.status_code})"
+                + (f": {detail}" if detail else ".")
+            )
+            session.close()
+            return None
+
+        return session
+    except (requests.RequestException, ValueError) as e:
+        print(f"Error: Could not establish a SheepIt API session: {e}")
+        session.close()
+        return None
+
+
+def _format_api_joined_date(value):
+    """Convert the API's ISO join timestamp to the legacy CSV date format."""
+    if not value:
+        return ""
+    try:
+        if isinstance(value, (int, float)):
+            joined = datetime.fromtimestamp(value)
+        else:
+            joined = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        day = joined.day
+        return f"{joined.strftime('%B')} {day}{_ordinal_suffix(day)}, {joined.year}"
+    except (TypeError, ValueError, OverflowError, OSError):
+        return str(value)
+
+
 def ensure_output_folder():
     """Create the output folder if it doesn't exist"""
     if not os.path.exists(SCRAPED_TEAM_INFO_FOLDER):
@@ -192,86 +242,101 @@ def ensure_output_folder():
 
 
 def scrape_teams_points():
-    """Scrape aggregate teams points table (rankings) from SheepIt /team page.
+    """Scrape aggregate team rankings from SheepIt's v9 JSON API.
     Output structure per row: Rank, Name, 90_days, 180_days, total_points, members."""
-    payload = {"login": USERNAME, "password": PASSWORD}
+    session = _api_session()
+    if session is None:
+        return None
+
     try:
-        with requests.session() as session:
-            login_response = session.post(
-                LOGIN_URL, data=payload, timeout=REQUEST_TIMEOUT_SECONDS
+        response = session.get(
+            f"{API_URL}/api/v9/teams", timeout=REQUEST_TIMEOUT_SECONDS
+        )
+        response.raise_for_status()
+        payload = response.json()
+        teams = payload.get("items", []) if isinstance(payload, dict) else payload
+        if not isinstance(teams, list):
+            print("Error: SheepIt teams API returned an unexpected response.")
+            return None
+
+        extracted = []
+        for team in sorted(teams, key=lambda item: int(item.get("rank") or 0)):
+            rank = int(team.get("rank") or 0)
+            if not rank:
+                continue
+            if rank > TEAMS_RANK_LIMIT:
+                break
+            extracted.append(
+                {
+                    "rank": rank,
+                    "name": team.get("name", ""),
+                    "90_days": int(team.get("points_90_days") or 0),
+                    "180_days": int(team.get("points_180_days") or 0),
+                    "total_points": int(team.get("points") or 0),
+                    "members": int(team.get("members") or 0),
+                }
             )
-            if login_response.status_code != 200:
-                print(
-                    f"Error: Login failed while scraping team rankings (status {login_response.status_code})"
-                )
-                return None
-            resp = session.get(TEAMS_POINTS_URL, timeout=REQUEST_TIMEOUT_SECONDS)
-            if resp.status_code != 200:
-                print(
-                    f"Error: Failed to fetch teams rankings page (status {resp.status_code})"
-                )
-                return None
-            soup = BeautifulSoup(resp.content, "html.parser")
-            table = soup.find("table")
-            if not table:
-                print("Error: Could not find teams rankings table on page.")
-                return None
-            rows = table.find_all("tr")[1:]  # skip header
-            extracted = []
-
-            def parse_int(cell):
-                if not cell:
-                    return 0
-                txt = cell.get_text(" ", strip=True)
-                digits = re.sub(r"[^0-9]", "", txt)
-                return int(digits) if digits else 0
-
-            def get_data_sort_int(td):
-                if td is None:
-                    return 0
-                raw = td.get("data-sort")
-                if raw:
-                    try:
-                        # Keep only digits and optional decimal point then take integer part
-                        cleaned = re.sub(r"[^0-9.]", "", raw)
-                        if cleaned:
-                            return int(float(cleaned))
-                    except Exception:
-                        pass
-                return parse_int(td)
-
-            for row in rows:
-                cols = row.find_all("td")
-                if len(cols) < 6:
-                    continue
-                raw_rank = parse_int(cols[0])
-                if raw_rank == 0 or raw_rank > TEAMS_RANK_LIMIT:
-                    # Skip empty rank rows / stop after rank limit
-                    if raw_rank > TEAMS_RANK_LIMIT:
-                        break
-                    continue
-                name = cols[1].get_text(strip=True)
-                ninety = get_data_sort_int(cols[2])
-                one_eighty = get_data_sort_int(cols[3])
-                total_pts = get_data_sort_int(cols[4])
-                members = parse_int(cols[5])
-                extracted.append(
-                    {
-                        "rank": raw_rank,
-                        "name": name,
-                        "90_days": ninety,
-                        "180_days": one_eighty,
-                        "total_points": total_pts,
-                        "members": members,
-                    }
-                )
-            return extracted
+        if not extracted:
+            print("Error: SheepIt teams API returned no ranked teams.")
+            return None
+        return extracted
     except requests.RequestException as e:
-        print(f"Error: Network error while scraping team rankings: {e}")
+        print(f"Error: Network error while fetching team rankings: {e}")
         return None
-    except Exception as e:
-        print(f"Error: Unexpected error while scraping team rankings: {e}")
+    except (ValueError, TypeError, AttributeError) as e:
+        print(f"Error: Unexpected teams API response: {e}")
         return None
+    finally:
+        session.close()
+
+
+def scrape_team_data():
+    """Scrape team member points from SheepIt's v9 JSON API."""
+    session = _api_session()
+    if session is None:
+        return None
+
+    team_id = TEAM_URL.rstrip("/").rsplit("/", 1)[-1]
+    try:
+        response = session.get(
+            f"{API_URL}/api/v9/teams/{team_id}",
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        members = payload.get("members", []) if isinstance(payload, dict) else None
+        if not isinstance(members, list):
+            print("Error: SheepIt team API response did not contain a member list.")
+            return None
+
+        team_data = []
+        for member in members:
+            name = member.get("id") or member.get("name")
+            if not name:
+                continue
+            team_data.append(
+                {
+                    "rank": str(member.get("rank", "")),
+                    "name": name,
+                    "points": int(member.get("contribution") or 0),
+                    "joined_date": _format_api_joined_date(member.get("joined_at")),
+                    "color": name_to_color(name),
+                }
+            )
+
+        if not team_data:
+            print("Error: SheepIt team API returned no team members.")
+            return None
+        print(f"Successfully fetched {len(team_data)} team members from SheepIt API")
+        return team_data
+    except requests.RequestException as e:
+        print(f"Error: Network error while fetching team data: {e}")
+        return None
+    except (ValueError, TypeError, AttributeError) as e:
+        print(f"Error: Unexpected team API response: {e}")
+        return None
+    finally:
+        session.close()
 
 
 def save_teams_points_to_csv(teams_points):
@@ -313,83 +378,6 @@ def save_teams_points_to_csv(teams_points):
         return path
     except Exception as e:
         print(f"Error: Failed to save teams rankings CSV: {e}")
-        return None
-
-
-def scrape_team_data():
-    """Scrape team data from SheepIt renderfarm"""
-    # Login payload
-    payload = {
-        "login": USERNAME,
-        "password": PASSWORD,
-    }
-
-    try:
-        print("Logging into SheepIt")
-        with requests.session() as session:
-            login_response = session.post(
-                LOGIN_URL, data=payload, timeout=REQUEST_TIMEOUT_SECONDS
-            )
-
-            if login_response.status_code != 200:
-                print(f"Error: Login failed (status {login_response.status_code})")
-                return None
-
-            print("Fetching team data")
-            team_response = session.get(TEAM_URL, timeout=REQUEST_TIMEOUT_SECONDS)
-
-            if team_response.status_code != 200:
-                print(
-                    f"Error: Failed to fetch team page (status {team_response.status_code})"
-                )
-                return None
-
-            # Parse HTML
-            soup = BeautifulSoup(team_response.content, "html.parser")
-            table = soup.find("table")
-
-            if not table:
-                print("Error: Could not find team table on the page.")
-                return None
-
-            # Extract data from table
-            rows = table.find_all("tr")[1:]  # Skip header
-            team_data = []
-
-            for row in rows:
-                cols = row.find_all("td")
-                if len(cols) < 4:
-                    continue
-
-                rank = cols[0].get_text(strip=True)
-                member_name = cols[1].get_text(strip=True)
-                points_text = cols[2].get_text(strip=True).replace(",", "")
-                joined_date_text = cols[3].get_text(strip=True)
-                color = name_to_color(member_name)
-
-                try:
-                    points = int(points_text)
-                except ValueError:
-                    points = 0
-
-                team_data.append(
-                    {
-                        "rank": rank,
-                        "name": member_name,
-                        "points": points,
-                        "joined_date": joined_date_text,
-                        "color": color,
-                    }
-                )
-
-            print("Successfully scraped data")
-            return team_data
-
-    except requests.RequestException as e:
-        print(f"Error: Network error while scraping team data: {e}")
-        return None
-    except Exception as e:
-        print(f"Error: Unexpected error while scraping team data: {e}")
         return None
 
 

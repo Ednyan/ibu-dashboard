@@ -5,9 +5,8 @@ teams_rank_limit = 150
 [scraper.sheepit]
 username = ""
 password = ""
-login_url = "https://www.sheepit-renderfarm.com/user/authenticate"
+api_url = "https://api.sheepit-renderfarm.com"
 team_url = "https://www.sheepit-renderfarm.com/team/2109"
-teams_points_url = "https://www.sheepit-renderfarm.com/team"
 
 [scraper.output]
 team_info_folder = "Scraped_Team_Info"
